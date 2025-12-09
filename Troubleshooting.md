@@ -157,6 +157,34 @@ Check:
 3. Serial cable quality (replace if old)
 4. USB power management settings (disable selective suspend)
 
+### Graphs Look "Smoothed" or Less Detailed
+
+This is **normal behavior** when viewing long time ranges:
+
+**Adaptive downsampling** automatically aggregates data for performance:
+- 6 hours: Shows 1-minute averages (~360 points)
+- 1 day: Shows 5-minute averages (~288 points)
+- 1 month: Shows 1-hour averages (~720 points)
+- 1 year: Shows 1-day averages (~365 points)
+
+**Why this happens:**
+- Browser cannot efficiently render 1+ million points
+- Visual trends are preserved even with aggregation
+- Performance is instant regardless of data volume
+
+**To see more detail:**
+- Select shorter time range (< 1 hour for full resolution)
+- Use historical replay slider for specific moments
+- Check DEBUG_LOGGING=True to see downsampling statistics
+
+**Example console output with DEBUG_LOGGING:**
+```
+📊 Query voor laatste 360 minuten (vanaf 2025-12-09 08:00:00)
+   → Aantal relevante tabellen: 1
+   → Opgehaalde datapunten: 18720
+   → Downsampled: 18720 → 360 punten (-98.1%)
+```
+
 ## Performance Issues
 
 ### High CPU Usage
