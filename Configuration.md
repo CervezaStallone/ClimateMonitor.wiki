@@ -32,22 +32,35 @@ MODBUS_REGISTER_HUMIDITY=2  # Humidity register address
 
 ```ini
 # SQLite database file path
-DB_FILE=sensor_data.db
+DATABASE_FILE=src/modbus_sensor_data.db
 
 # Data retention period (0 = keep forever)
-DATA_RETENTION_DAYS=30
+DATA_RETENTION_DAYS=0            # 0 = infinite retention
+                                 # >0 = delete tables older than N days
 ```
+
+**Note:** Database uses table-per-day partitioning (`measurements_YYYYMMDD`)
 
 ### Web Server Settings
 
 ```ini
 # Web interface host and port
-HOST=0.0.0.0               # 0.0.0.0 = all interfaces, 127.0.0.1 = localhost only
-PORT=8050                   # Default Dash port
+APP_HOST=127.0.0.1         # 0.0.0.0 = all interfaces, 127.0.0.1 = localhost only
+APP_PORT=8050              # Default port
 
-# Debug mode (disable in production)
-DEBUG=False
+# Debug settings
+APP_DEBUG=False            # Flask debug mode (not used with Waitress)
+DEBUG_LOGGING=False        # Enable detailed console output
+
+# Localization
+TIMEZONE=Europe/Amsterdam  # Timezone for timestamp display
+DEFAULT_LANGUAGE=EN        # Default UI language: NL, EN, DE, FR, or ES
 ```
+
+**Production Server:** Application uses Waitress WSGI server (not Flask dev server)
+- 8 worker threads for concurrent requests
+- Cross-platform (Windows/Linux/macOS)
+- Production-ready with proper error handling
 
 ## XY-MD02 Sensor Defaults
 
