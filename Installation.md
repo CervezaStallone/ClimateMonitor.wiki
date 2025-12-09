@@ -37,10 +37,12 @@ pip install -r requirements.txt
 ```
 
 This installs all required packages including:
-- Dash and Plotly for web interface
-- minimalmodbus for Modbus RTU communication
-- pandas and numpy for data processing
-- psychrolib for psychrometric calculations
+- **Dash 3.3.0** and **Plotly** for web interface
+- **Waitress 3.0.2** for production WSGI server
+- **minimalmodbus** for Modbus RTU communication
+- **pandas 2.3.3** and **numpy 2.2.6** for data processing and downsampling
+- **python-dotenv 1.2.1** for environment configuration
+- Additional dependencies for charting and calculations
 
 ## Step 4: Configure Environment
 
