@@ -17,34 +17,46 @@ pip install -r requirements.txt
 
 Edit `.env`:
 ```ini
-DEBUG=True
-PORT=8050
+APP_DEBUG=False          # Keep False - uses Waitress, not Flask dev server
+DEBUG_LOGGING=True       # Enable detailed console output
+APP_PORT=8050
 ```
 
-Debug mode enables:
-- Hot reloading on file changes
-- Detailed error messages
-- Development server warnings
+Debug logging enables:
+- Database query details (table counts, timestamps)
+- Downsampling statistics (before/after point counts)
+- Comfort score calculations (first 5 points per update)
+- Modbus communication details
+- Error tracebacks
+
+**Note:** Application uses Waitress production server, so APP_DEBUG doesn't enable hot reloading. For development iteration, restart the application after code changes.
 
 ## Project Structure
 
 ```
 XY-MD02_WebApp/
-├── app.py                 # Main application entry point
-├── callbacks.py           # Dash callbacks (interactivity)
-├── layout.py              # UI layout components
-├── database.py            # SQLite operations
-├── modbus_reader.py       # Modbus RTU communication
-├── psychrometric.py       # Psychrometric calculations
-├── translations.py        # Multi-language support
+├── app.py                 # Main entry point - Waitress WSGI server
+├── callbacks.py           # Dash callbacks (8 callbacks for interactivity)
+├── layout.py              # UI layout (5-graph dashboard)
+├── database.py            # SQLite operations (table-per-day partitioning)
+├── modbus_reader.py       # Modbus RTU communication thread
+├── psychrometric.py       # Psychrometric chart generation
+├── translations.py        # Multi-language support (5 languages)
 ├── requirements.txt       # Python dependencies
-├── pyproject.toml         # Project metadata
+├── pyproject.toml         # Project metadata (version, etc.)
+├── startApp.ps1           # PowerShell startup script (Windows)
 ├── .env.example           # Configuration template
+├── .env                   # Your configuration (not in git)
+├── .gitignore            # Git ignore rules
 ├── .github/
 │   ├── workflows/         # CI/CD automation
 │   ├── ISSUE_TEMPLATE/    # Issue templates
 │   └── dependabot.yml     # Dependency updates
-└── img/                   # Static images
+├── .wiki/                 # Wiki documentation (markdown)
+├── img/                   # Static images
+├── src/                   # Data directory (database storage)
+│   └── modbus_sensor_data.db  # SQLite database
+└── tests/                 # Test files (if any)
 ```
 
 ## Code Architecture
@@ -65,11 +77,40 @@ app.py
 
 ### Data Flow
 
-1. `modbus_reader.py`: Reads sensor every 1s, writes to database
-2. `database.py`: SQLite operations, table rotation, cleanup
-3. `callbacks.py`: Dash callbacks query database, update UI
-4. `layout.py`: Renders UI components
-5. `psychrometric.py`: Calculates derived values
+1. **modbus_reader.py**: 
+   - Reads sensor every 1 second via Modbus RTU
+   - Validates readings (-50 to 100°C, 0-100% RH)
+   - Calculates dewpoint, absolute humidity
+   - Buffers 30 measurements
+   - Batch writes to database every 30 seconds
+   - Runs as background daemon thread
+
+2. **database.py**: 
+   - SQLite operations with WAL mode
+   - Table-per-day partitioning (`measurements_YYYYMMDD`)
+   - Automatic cleanup based on DATA_RETENTION_DAYS
+   - Optimized union queries across tables
+   - Indexed timestamp filtering
+
+3. **callbacks.py**: 
+   - 8 Dash callbacks for UI updates
+   - Queries database via union queries
+   - Applies adaptive downsampling for performance
+   - Calculates comfort scores (Humidex)
+   - Updates 5 synchronized graphs
+   - Handles historical data replay
+
+4. **layout.py**: 
+   - Renders UI components (5 cards, 5 graphs)
+   - Psychrometric chart container
+   - Historical replay modal and slider
+   - Multi-language dropdown
+   - Responsive design
+
+5. **psychrometric.py**: 
+   - Generates Mollier (psychrometric) diagrams
+   - Plots current or historical conditions
+   - Shows RH curves, comfort zone, saturation line
 
 ## Coding Standards
 
@@ -197,6 +238,147 @@ GitHub Actions automatically:
 - Checks code quality (Black, flake8)
 - Validates translations
 - Runs on every push and PR
+
+## Key Features Implementation Guide
+
+### Adaptive Downsampling
+
+**Location:** `callbacks.py` - `update_graph()` callback
+
+**How it works:**
+```python
+if time_range_minutes > 60 or original_points > 5000:
+    df = df.set_index('timestamp')
+    
+    # Select appropriate interval based on time range
+    if time_range_minutes <= 360:  # 1-6 hours
+        df = df.resample('1min').mean()
+    elif time_range_minutes <= 1440:  # 6-24 hours
+        df = df.resample('5min').mean()
+    # ... more intervals ...
+    
+    df = df.dropna().reset_index()
+```
+
+**Key points:**
+- Uses pandas `resample()` with mean aggregation
+- Automatically triggers for long ranges
+- Preserves timestamp index during resampling
+- Logs reduction statistics when DEBUG_LOGGING=True
+- Maintains visual quality while dramatically improving performance
+
+### Comfort Score Calculation
+
+**Location:** `callbacks.py` - `calculate_comfort_score()` function
+
+**Formula:**
+1. Calculate dewpoint: `Td = T - ((100 - RH) / 5.0)`
+2. Calculate vapor pressure: `e = 6.11 × exp(5417.7530 × (1/273.16 - 1/(273.15+Td)))`
+3. Calculate Humidex: `H = T + 0.5555 × (e - 10)`
+4. Map Humidex to 0-6 score based on ranges
+
+**Used in:**
+- Real-time comfort card display (via `get_comfort_level()`)
+- Historical comfort score graph (5th graph)
+- Applied to every datapoint after downsampling
+
+### Historical Data Replay
+
+**Location:** `callbacks.py` - Multiple callbacks
+
+**Implementation:**
+1. User clicks "Choose range" button → opens modal
+2. User selects preset (5min-1month) or custom date/time range
+3. `handle_range_selection()` captures choice
+4. `load_historical_data()` queries database and resamples to 1-minute intervals
+5. Creates slider with appropriate time marks
+6. `update_historical_view()` responds to slider movement (including drag)
+7. Psychrometric chart updates in real-time showing selected moment
+
+**Features:**
+- Supports both preset and custom ranges
+- Intelligent slider marks based on time span
+- Live updates during drag
+- Uses `create_psychrometric_chart_historical()` for styling
+
+### Table-Per-Day Partitioning
+
+**Location:** `database.py`
+
+**Benefits:**
+- Faster queries (only relevant tables scanned)
+- Efficient cleanup (drop entire tables vs. delete rows)
+- Better organization
+- Scales to years of data
+
+**Implementation:**
+```python
+def get_table_name(date=None):
+    if date is None:
+        date = datetime.now()
+    return f"measurements_{date.strftime('%Y%m%d')}"
+
+def build_union_query(cursor, columns, start_timestamp=None, end_timestamp=None):
+    # Determine relevant tables for time range
+    tables = get_tables_for_timerange(cursor, start_timestamp, end_timestamp)
+    # Build UNION ALL query across tables
+    queries = [f'SELECT {columns} FROM {table} WHERE ...' for table in tables]
+    return ' UNION ALL '.join(queries)
+```
+
+### Multi-Language Support
+
+**Location:** `translations.py`, `callbacks.py`, `layout.py`
+
+**Adding new translation key:**
+1. Add to all 5 languages in `translations.py`:
+```python
+'new_key': {
+    'nl': 'Nederlandse tekst',
+    'en': 'English text',
+    'de': 'Deutscher Text',
+    'fr': 'Texte français',
+    'es': 'Texto español'
+}
+```
+
+2. Use in callbacks:
+```python
+t = TRANSLATIONS[lang]
+text = t['new_key']
+```
+
+3. Use in layout (for static elements):
+```python
+t = TRANSLATIONS[DEFAULT_LANGUAGE]
+html.Div(t['new_key'])
+```
+
+**Note:** Layout uses DEFAULT_LANGUAGE for initial render, callbacks update dynamically.
+
+### Waitress Production Server
+
+**Location:** `app.py`
+
+**Configuration:**
+```python
+serve(
+    server,                    # Flask/Dash server object
+    host='0.0.0.0',           # Listen on all interfaces
+    port=8050,                # Port number
+    threads=8,                # Worker threads for concurrent requests
+    channel_timeout=60,       # Idle connection timeout
+    cleanup_interval=10,      # Connection cleanup frequency
+    asyncore_use_poll=True    # Better Windows performance
+)
+```
+
+**Why Waitress:**
+- Production-ready (not Flask dev server)
+- Cross-platform (Windows/Linux/macOS)
+- Multi-threaded for concurrent users
+- Better error handling and logging
+- No dependencies on C compilers (pure Python)
 
 View workflow runs: https://github.com/CervezaStallone/XY-MD02_WebApp/actions
 
